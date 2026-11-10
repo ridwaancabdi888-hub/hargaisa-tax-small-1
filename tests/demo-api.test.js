@@ -143,6 +143,63 @@ test('property writes reject invalid numbers without changing demo data', async 
   assert.equal(demoStore.properties[0].longitude, initialProperties[0].longitude);
 });
 
+test('partial property updates preserve omitted fields and normalize values', async () => {
+  const original = structuredClone(demoStore.properties[0]);
+  const { response, body } = await request(`/api/properties/${original.id}`, {
+    method: 'PUT',
+    body: JSON.stringify({ owner_name: '  Updated Owner  ', tax_amount: '250' })
+  });
+
+  assert.equal(response.status, 200);
+  assert.equal(body.owner_name, 'Updated Owner');
+  assert.equal(body.tax_amount, 250);
+  assert.equal(body.property_code, original.property_code);
+  assert.equal(body.latitude, original.latitude);
+});
+
+test('property writes reject unsupported or empty updates', async () => {
+  const cases = [
+    { property_type: 'Warehouse' },
+    { owner_name: '   ' },
+    { property_code: '' },
+    {},
+    { created_at: '2026-11-10' }
+  ];
+
+  for (const payload of cases) {
+    const { response } = await request('/api/properties/1', {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    });
+    assert.equal(response.status, 400);
+  }
+
+  const invalidCreate = await request('/api/properties', {
+    method: 'POST',
+    body: JSON.stringify({
+      owner_name: 'Owner',
+      phone: '063999999',
+      district: '26 June',
+      property_type: 'Warehouse',
+      tax_amount: 100,
+      latitude: 9.56,
+      longitude: 44.07
+    })
+  });
+  assert.equal(invalidCreate.response.status, 400);
+});
+
+test('missing properties return not found for update and delete', async () => {
+  const updateResult = await request('/api/properties/99999', {
+    method: 'PUT',
+    body: JSON.stringify({ owner_name: 'Missing Owner' })
+  });
+  assert.equal(updateResult.response.status, 404);
+
+  const deleteResult = await request('/api/properties/99999', { method: 'DELETE' });
+  assert.equal(deleteResult.response.status, 404);
+});
+
 test('property routes reject malformed identifiers', async () => {
   for (const path of ['/api/properties/not-a-number', '/api/properties/0', '/api/properties/1.5']) {
     const { response, body } = await request(path);

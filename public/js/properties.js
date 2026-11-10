@@ -21,8 +21,8 @@ function validatePropertyForm(payload) {
   if (!payload.property_type) return 'Please select a property type.';
   if (!payload.tax_amount || Number(payload.tax_amount) <= 0 || Number.isNaN(Number(payload.tax_amount))) return 'Tax Amount must be a valid positive number.';
   if (!['Paid', 'Unpaid'].includes(payload.tax_status)) return 'Tax Status must be Paid or Unpaid.';
-  if (Number.isNaN(Number(payload.latitude))) return 'Latitude must be a valid number.';
-  if (Number.isNaN(Number(payload.longitude))) return 'Longitude must be a valid number.';
+  if (!Number.isFinite(Number(payload.latitude)) || Number(payload.latitude) < -90 || Number(payload.latitude) > 90) return 'Latitude must be between -90 and 90.';
+  if (!Number.isFinite(Number(payload.longitude)) || Number(payload.longitude) < -180 || Number(payload.longitude) > 180) return 'Longitude must be between -180 and 180.';
   return null;
 }
 

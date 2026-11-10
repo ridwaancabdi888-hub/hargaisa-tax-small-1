@@ -5,9 +5,11 @@ const express = require('express');
 const db = require('../config/database');
 const demoStore = require('../data/demoStore');
 const {
+  normalizePropertyUpdates,
   parseCoordinate,
   parsePositiveInteger,
-  parsePositiveNumber
+  parsePositiveNumber,
+  PROPERTY_TYPES
 } = require('../lib/validation');
 
 const router = express.Router();
@@ -85,6 +87,9 @@ router.post('/properties', async (req, res) => {
   if (tax_status && !['Paid', 'Unpaid'].includes(tax_status)) {
     return res.status(400).json({ message: 'Tax status must be Paid or Unpaid.' });
   }
+  if (!PROPERTY_TYPES.has(property_type)) {
+    return res.status(400).json({ message: 'Property type is not supported.' });
+  }
 
   if (isDemo()) {
     const newProperty = {
@@ -124,40 +129,24 @@ router.post('/properties', async (req, res) => {
 router.put('/properties/:id', async (req, res) => {
   const id = parsePositiveInteger(req.params.id);
   if (id === null) return res.status(400).json({ message: 'Property ID must be a positive integer.' });
-  const fields = req.body;
-
-  if (Object.hasOwn(fields, 'tax_amount') && parsePositiveNumber(fields.tax_amount) === null) {
-    return res.status(400).json({ message: 'Tax amount must be a positive number.' });
-  }
-  if (Object.hasOwn(fields, 'latitude') && parseCoordinate(fields.latitude, -90, 90) === null) {
-    return res.status(400).json({ message: 'Latitude is outside the valid range.' });
-  }
-  if (Object.hasOwn(fields, 'longitude') && parseCoordinate(fields.longitude, -180, 180) === null) {
-    return res.status(400).json({ message: 'Longitude is outside the valid range.' });
-  }
-  if (Object.hasOwn(fields, 'tax_status') && !['Paid', 'Unpaid'].includes(fields.tax_status)) {
-    return res.status(400).json({ message: 'Tax status must be Paid or Unpaid.' });
-  }
+  const { values: fields, error: validationError } = normalizePropertyUpdates(req.body);
+  if (validationError) return res.status(400).json({ message: validationError });
 
   if (isDemo()) {
     const index = demoStore.properties.findIndex((item) => item.id === id);
     if (index === -1) return res.status(404).json({ message: 'Property not found.' });
-    const normalizedFields = {
-      ...fields,
-      ...(Object.hasOwn(fields, 'tax_amount') && { tax_amount: Number(fields.tax_amount) }),
-      ...(Object.hasOwn(fields, 'latitude') && { latitude: Number(fields.latitude) }),
-      ...(Object.hasOwn(fields, 'longitude') && { longitude: Number(fields.longitude) })
-    };
-    demoStore.properties[index] = { ...demoStore.properties[index], ...normalizedFields, id };
+    demoStore.properties[index] = { ...demoStore.properties[index], ...fields, id };
     return res.json(demoStore.properties[index]);
   }
 
   try {
-    const { property_code, owner_name, phone, district, property_type, tax_amount, tax_status, latitude, longitude } = fields;
-    await db.execute(
-      `UPDATE properties SET property_code = ?, owner_name = ?, phone = ?, district = ?, property_type = ?, tax_amount = ?, tax_status = ?, latitude = ?, longitude = ? WHERE id = ?`,
-      [property_code, owner_name, phone, district, property_type, tax_amount, tax_status, latitude, longitude, id]
+    const entries = Object.entries(fields);
+    const assignments = entries.map(([field]) => `${field} = ?`).join(', ');
+    const [result] = await db.execute(
+      `UPDATE properties SET ${assignments} WHERE id = ?`,
+      [...entries.map(([, value]) => value), id]
     );
+    if (result.affectedRows === 0) return res.status(404).json({ message: 'Property not found.' });
     const [rows] = await db.execute('SELECT * FROM properties WHERE id = ?', [id]);
     return res.json(rows[0]);
   } catch (error) {
@@ -179,7 +168,8 @@ router.delete('/properties/:id', async (req, res) => {
   }
 
   try {
-    await db.execute('DELETE FROM properties WHERE id = ?', [id]);
+    const [result] = await db.execute('DELETE FROM properties WHERE id = ?', [id]);
+    if (result.affectedRows === 0) return res.status(404).json({ message: 'Property not found.' });
     return res.json({ success: true, message: 'Property deleted successfully.' });
   } catch (error) {
     console.error('Delete property error:', error);
