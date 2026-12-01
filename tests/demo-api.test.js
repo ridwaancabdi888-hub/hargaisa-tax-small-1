@@ -227,3 +227,83 @@ test('payments reject invalid amounts and dates without changing demo data', asy
   assert.equal(demoStore.payments.length, beforeCount);
   assert.equal(demoStore.properties.find((property) => property.id === 2).tax_status, 'Unpaid');
 });
+
+test('repeated or nested search parameters return 400 and do not crash the server', async () => {
+  for (const path of ['/api/properties?search=a&search=b', '/api/properties?search[x]=1']) {
+    const { response } = await request(path);
+    assert.equal(response.status, 400);
+  }
+
+  const { response } = await request('/api/dashboard');
+  assert.equal(response.status, 200);
+});
+
+test('demo payments must settle an unpaid tax in full, once', async () => {
+  const beforeCount = demoStore.payments.length;
+
+  const partial = await request('/api/taxes/pay', {
+    method: 'POST',
+    body: JSON.stringify({ property_id: 2, amount: 149.99, payment_date: '2026-11-30' })
+  });
+  assert.equal(partial.response.status, 400);
+  assert.equal(demoStore.properties.find((property) => property.id === 2).tax_status, 'Unpaid');
+
+  const alreadyPaid = await request('/api/taxes/pay', {
+    method: 'POST',
+    body: JSON.stringify({ property_id: 1, amount: 100, payment_date: '2026-11-30' })
+  });
+  assert.equal(alreadyPaid.response.status, 409);
+
+  const tooPrecise = await request('/api/taxes/pay', {
+    method: 'POST',
+    body: JSON.stringify({ property_id: 2, amount: 150.005, payment_date: '2026-11-30' })
+  });
+  assert.equal(tooPrecise.response.status, 400);
+  assert.equal(demoStore.payments.length, beforeCount);
+
+  const taxes = await request('/api/taxes');
+  assert.equal(taxes.body.length, demoStore.properties.length);
+});
+
+test('demo property codes stay unique and text fields respect column sizes', async () => {
+  const base = {
+    owner_name: 'Owner',
+    phone: '063999999',
+    district: '26 June',
+    property_type: 'House',
+    tax_amount: 100,
+    latitude: 9.56,
+    longitude: 44.07
+  };
+
+  const duplicate = await request('/api/properties', {
+    method: 'POST',
+    body: JSON.stringify({ ...base, property_code: 'hpt-001' })
+  });
+  assert.equal(duplicate.response.status, 409);
+
+  const renameToTaken = await request('/api/properties/2', {
+    method: 'PUT',
+    body: JSON.stringify({ property_code: 'HPT-001' })
+  });
+  assert.equal(renameToTaken.response.status, 409);
+
+  const keepOwnCode = await request('/api/properties/2', {
+    method: 'PUT',
+    body: JSON.stringify({ property_code: 'HPT-002', owner_name: 'Nimco Y.' })
+  });
+  assert.equal(keepOwnCode.response.status, 200);
+
+  const tooLong = await request('/api/properties', {
+    method: 'POST',
+    body: JSON.stringify({ ...base, owner_name: 'x'.repeat(151) })
+  });
+  assert.equal(tooLong.response.status, 400);
+  assert.match(tooLong.body.message, /at most 150 characters/);
+
+  const hugeTax = await request('/api/properties/2', {
+    method: 'PUT',
+    body: JSON.stringify({ tax_amount: 1e9 })
+  });
+  assert.equal(hugeTax.response.status, 400);
+});

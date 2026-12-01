@@ -120,6 +120,11 @@
     const id = Number(propertyId);
     const property = state.properties.find((item) => item.id === id);
     if (!property) throw new Error('Property not found.');
+    // Same rules as POST /api/taxes/pay: one full payment per unpaid tax.
+    if (property.tax_status === 'Paid') throw new Error(`Tax for ${property.property_code} is already paid.`);
+    if (Math.round(Number(amount) * 100) < Math.round(Number(property.tax_amount) * 100)) {
+      throw new Error(`Payment amount must cover the full tax due ($${Number(property.tax_amount).toFixed(2)}).`);
+    }
     property.tax_status = 'Paid';
     const nextId = state.payments.length ? Math.max(...state.payments.map((item) => item.id)) + 1 : 1;
     state.payments.push({ id: nextId, property_id: id, amount: Number(amount), payment_date: paymentDate, status: 'Paid' });

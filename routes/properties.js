@@ -5,19 +5,34 @@ const express = require('express');
 const db = require('../config/database');
 const demoStore = require('../data/demoStore');
 const {
+  escapeLike,
+  normalizeNewProperty,
   normalizePropertyUpdates,
-  parseCoordinate,
-  parsePositiveInteger,
-  parsePositiveNumber,
-  PROPERTY_TYPES
+  normalizeSearchTerm,
+  parsePositiveInteger
 } = require('../lib/validation');
 
 const router = express.Router();
 const isDemo = () => process.env.VERCEL || process.env.DEMO_MODE === 'true';
 
+// property_code is UNIQUE in MySQL (case-insensitive collation); the demo
+// store follows the same rule.
+function demoCodeTaken(code, exceptId) {
+  const wanted = code.toLowerCase();
+  return demoStore.properties.some((item) =>
+    item.id !== exceptId && String(item.property_code).toLowerCase() === wanted
+  );
+}
+
+function duplicateCodeResponse(res, code) {
+  return res.status(409).json({ message: `Property code ${code} is already in use.` });
+}
+
 // GET /api/properties
 router.get('/properties', async (req, res) => {
-  const searchTerm = (req.query.search || '').trim().toLowerCase();
+  const search = normalizeSearchTerm(req.query.search);
+  if (search === null) return res.status(400).json({ message: 'Search must be a single text value.' });
+  const searchTerm = search.toLowerCase();
 
   if (isDemo()) {
     const rows = !searchTerm
@@ -34,9 +49,10 @@ router.get('/properties', async (req, res) => {
     let params = [];
     if (searchTerm) {
       query = `SELECT * FROM properties
-        WHERE property_code LIKE ? OR owner_name LIKE ? OR district LIKE ? OR property_type LIKE ?
+        WHERE property_code LIKE ? ESCAPE '!' OR owner_name LIKE ? ESCAPE '!'
+          OR district LIKE ? ESCAPE '!' OR property_type LIKE ? ESCAPE '!'
         ORDER BY created_at DESC`;
-      const value = `%${searchTerm}%`;
+      const value = `%${escapeLike(searchTerm)}%`;
       params = [value, value, value, value];
     }
     const [rows] = await db.execute(query, params);
@@ -69,57 +85,34 @@ router.get('/properties/:id', async (req, res) => {
 
 // POST /api/properties
 router.post('/properties', async (req, res) => {
-  const { property_code, owner_name, phone, district, property_type, tax_amount, tax_status, latitude, longitude } = req.body;
-
-  if (![owner_name, phone, district, property_type].every((value) => typeof value === 'string' && value.trim())) {
-    return res.status(400).json({ message: 'Please fill in all required property fields.' });
-  }
-
-  const normalizedTaxAmount = parsePositiveNumber(tax_amount);
-  const normalizedLatitude = parseCoordinate(latitude, -90, 90);
-  const normalizedLongitude = parseCoordinate(longitude, -180, 180);
-  if (normalizedTaxAmount === null) {
-    return res.status(400).json({ message: 'Tax amount must be a positive number.' });
-  }
-  if (normalizedLatitude === null || normalizedLongitude === null) {
-    return res.status(400).json({ message: 'Latitude or longitude is outside the valid range.' });
-  }
-  if (tax_status && !['Paid', 'Unpaid'].includes(tax_status)) {
-    return res.status(400).json({ message: 'Tax status must be Paid or Unpaid.' });
-  }
-  if (!PROPERTY_TYPES.has(property_type)) {
-    return res.status(400).json({ message: 'Property type is not supported.' });
-  }
+  const { values: fields, error: validationError } = normalizeNewProperty(req.body);
+  if (validationError) return res.status(400).json({ message: validationError });
 
   if (isDemo()) {
+    const code = fields.property_code || `HPT-${Date.now()}`;
+    if (demoCodeTaken(code)) return duplicateCodeResponse(res, code);
     const newProperty = {
       id: demoStore.properties.length ? Math.max(...demoStore.properties.map((item) => item.id)) + 1 : 1,
-      property_code: property_code || `HPT-${Date.now()}`,
-      owner_name,
-      phone,
-      district,
-      property_type,
-      tax_amount: normalizedTaxAmount,
-      tax_status: tax_status || 'Unpaid',
-      latitude: normalizedLatitude,
-      longitude: normalizedLongitude,
+      ...fields,
+      property_code: code,
       created_at: new Date().toISOString()
     };
     demoStore.properties.unshift(newProperty);
     return res.status(201).json(newProperty);
   }
 
+  const code = fields.property_code || `HPT-${Date.now()}`;
   try {
-    const code = property_code || `HPT-${Date.now()}`;
-    const status = tax_status || 'Unpaid';
     const [result] = await db.execute(
       `INSERT INTO properties (property_code, owner_name, phone, district, property_type, tax_amount, tax_status, latitude, longitude)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [code, owner_name, phone, district, property_type, normalizedTaxAmount, status, normalizedLatitude, normalizedLongitude]
+      [code, fields.owner_name, fields.phone, fields.district, fields.property_type,
+        fields.tax_amount, fields.tax_status, fields.latitude, fields.longitude]
     );
     const [rows] = await db.execute('SELECT * FROM properties WHERE id = ?', [result.insertId]);
     return res.status(201).json(rows[0]);
   } catch (error) {
+    if (error.code === 'ER_DUP_ENTRY') return duplicateCodeResponse(res, code);
     console.error('Create property error:', error);
     return res.status(500).json({ message: 'Unable to create property.' });
   }
@@ -135,6 +128,9 @@ router.put('/properties/:id', async (req, res) => {
   if (isDemo()) {
     const index = demoStore.properties.findIndex((item) => item.id === id);
     if (index === -1) return res.status(404).json({ message: 'Property not found.' });
+    if (fields.property_code && demoCodeTaken(fields.property_code, id)) {
+      return duplicateCodeResponse(res, fields.property_code);
+    }
     demoStore.properties[index] = { ...demoStore.properties[index], ...fields, id };
     return res.json(demoStore.properties[index]);
   }
@@ -150,6 +146,7 @@ router.put('/properties/:id', async (req, res) => {
     const [rows] = await db.execute('SELECT * FROM properties WHERE id = ?', [id]);
     return res.json(rows[0]);
   } catch (error) {
+    if (error.code === 'ER_DUP_ENTRY') return duplicateCodeResponse(res, fields.property_code);
     console.error('Update property error:', error);
     return res.status(500).json({ message: 'Unable to update property.' });
   }

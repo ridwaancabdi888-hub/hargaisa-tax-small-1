@@ -34,11 +34,16 @@ async function loadPropertiesForPayment() {
       ? window.HargeisaDemo.getProperties()
       : await fetchJson('/api/properties');
 
-    propertySelect.innerHTML = '<option value="">Select property</option>';
-    data.forEach((property) => {
+    // Only unpaid taxes can be paid; the amount is filled in from the tax due.
+    const unpaid = data.filter((property) => property.tax_status !== 'Paid');
+    propertySelect.innerHTML = unpaid.length
+      ? '<option value="">Select property</option>'
+      : '<option value="">All taxes are paid</option>';
+    unpaid.forEach((property) => {
       const option = document.createElement('option');
       option.value = property.id;
-      option.textContent = `${property.property_code} - ${property.owner_name}`;
+      option.dataset.taxAmount = String(property.tax_amount);
+      option.textContent = `${property.property_code} - ${property.owner_name} ($${Number(property.tax_amount).toFixed(2)})`;
       propertySelect.appendChild(option);
     });
   } catch (error) {
@@ -74,6 +79,11 @@ async function loadTaxRecords() {
     showMessage(error.message || 'Unable to load tax records.', 'error');
   }
 }
+
+propertySelect.addEventListener('change', () => {
+  const taxAmount = propertySelect.selectedOptions[0]?.dataset.taxAmount;
+  if (taxAmount) document.getElementById('paymentAmount').value = Number(taxAmount).toFixed(2);
+});
 
 paymentForm.addEventListener('submit', async (event) => {
   event.preventDefault();
