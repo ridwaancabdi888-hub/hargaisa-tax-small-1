@@ -5,16 +5,12 @@ const taxTableBody = document.getElementById('taxTableBody');
 const logoutBtn = document.getElementById('logoutBtn');
 const paymentMessage = document.getElementById('paymentMessage');
 const { fetchJson } = window.HargeisaApi;
+const { appendTextCell, appendStatusCell, appendEmptyRow } = window.HargeisaTable;
+const { formatDateOnly } = window.HargeisaFormat;
 
 function showMessage(message, type = 'success') {
   paymentMessage.textContent = message;
   paymentMessage.className = `form-message ${type}`;
-}
-
-function getStatusBadge(status) {
-  const safeStatus = status || 'Unpaid';
-  const paid = safeStatus === 'Paid';
-  return `<span class="status-badge ${paid ? 'paid' : 'unpaid'}">${safeStatus}</span>`;
 }
 
 function checkLogin() {
@@ -58,20 +54,21 @@ async function loadTaxRecords() {
       ? window.HargeisaDemo.getTaxes()
       : await fetchJson('/api/taxes');
 
-    taxTableBody.innerHTML = '';
+    taxTableBody.replaceChildren();
     if (!data.length) {
-      taxTableBody.innerHTML = '<tr><td colspan="5">No tax records yet.</td></tr>';
+      appendEmptyRow(taxTableBody, 5, 'No tax records yet.');
       return;
     }
 
+    // Owner names and property codes are user input: render them as text,
+    // as the properties and reports tables already do.
     data.forEach((row) => {
       const tableRow = document.createElement('tr');
-      tableRow.innerHTML = `
-        <td>${row.property_code}</td>
-        <td>${row.owner_name}</td>
-        <td>$${Number(row.tax_amount).toFixed(2)}</td>
-        <td>${getStatusBadge(row.tax_status || 'Unpaid')}</td>
-        <td>${row.payment_date ? new Date(row.payment_date).toLocaleDateString() : 'Not paid'}</td>`;
+      appendTextCell(tableRow, row.property_code);
+      appendTextCell(tableRow, row.owner_name);
+      appendTextCell(tableRow, `$${Number(row.tax_amount).toFixed(2)}`);
+      appendStatusCell(tableRow, row.tax_status);
+      appendTextCell(tableRow, row.payment_date ? formatDateOnly(row.payment_date) || 'Not paid' : 'Not paid');
       taxTableBody.appendChild(tableRow);
     });
   } catch (error) {

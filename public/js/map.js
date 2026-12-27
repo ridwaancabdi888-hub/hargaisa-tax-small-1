@@ -7,15 +7,8 @@ L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
   attribution: '&copy; OpenStreetMap contributors'
 }).addTo(map);
 
-function createPopupText(property) {
-  return `
-    <b>Property ID:</b> ${property.property_code}<br>
-    <b>Owner:</b> ${property.owner_name}<br>
-    <b>District:</b> ${property.district}<br>
-    <b>Type:</b> ${property.property_type}<br>
-    <b>Tax Amount:</b> $${Number(property.tax_amount).toFixed(2)}<br>
-    <b>Status:</b> ${property.tax_status}<br>`;
-}
+// Leaflet treats a popup string as HTML, so the popup is built as DOM text.
+const { createPropertyPopup } = window.HargeisaFormat;
 
 async function loadMapProperties() {
   try {
@@ -30,7 +23,7 @@ async function loadMapProperties() {
 
       const color = property.tax_status === 'Paid' ? 'green' : 'red';
       const marker = L.marker([latitude, longitude]).addTo(map);
-      marker.bindPopup(createPopupText(property));
+      marker.bindPopup(createPropertyPopup(property));
 
       const circle = L.circleMarker([latitude, longitude], {
         radius: 10,
@@ -38,7 +31,7 @@ async function loadMapProperties() {
         fillColor: color,
         fillOpacity: 0.9
       }).addTo(map);
-      circle.bindPopup(createPopupText(property));
+      circle.bindPopup(createPropertyPopup(property));
     });
   } catch (error) {
     console.error('Map data error:', error);
